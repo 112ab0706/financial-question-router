@@ -6,17 +6,73 @@ import os
 from collections.abc import Callable
 
 from openai import OpenAI
-from typesafe_sdk import Noul, NoulCriteria, TypeSafeClient
+from typesafe_sdk import Choice, Noul, NoulCriteria, TypeSafeClient
 
 import prompts
 from database_catalog import DatabaseCatalog
-from models import AccountingItem, DatabaseRoutingResult, JevRoutingResult, JevStep, RoutingConfig
+from models import (
+    AccountingItem, DatabaseRoutingResult, JevRoutingResult, JevStep, RoutingConfig,
+    SourceQuestionExcerpts, SourceRequirement, SourceRequirements, SourceRoutingPlan, SourceSubquestion,
+)
 from pipeline import PipelineError, ask_openai
 from telemetry import CallRecorder
 
 # 接入 SQLite 後，以原題、必要科目的完整 QName 查核公司／期間／維度。
 # True 表示所有必要資料已確認可取得；False 表示缺少或尚無法確認。
 AvailabilityCheck = Callable[[str, list[AccountingItem]], bool]
+
+
+def plan_jev_sources(client: TypeSafeClient, model: str, question_state: dict[str, str],
+                     catalog: DatabaseCatalog, excerpts: SourceRequirements | SourceQuestionExcerpts,
+                     recorder: CallRecorder) -> SourceRoutingPlan:
+    if isinstance(excerpts, SourceQuestionExcerpts):
+        excerpts = SourceRequirements(subquestions=[
+            SourceRequirement(question=text, role="value", context_fragments=[]) for text in excerpts.subquestions
+        ])
+    if excerpts.ungrounded_fragments(question_state["original_question"]):
+        raise PipelineError("子問題與適用條件都必須取自使用者原文")
+    targets = {f"subquestion_{index}": item for index, item in enumerate(excerpts.subquestions, start=1)}
+    state = {
+        **question_state,
+        "database_catalog": catalog.to_jev_state(),
+        "source_requirements": {name: item.model_dump(mode="json") for name, item in targets.items()},
+        "source_selection_policy": prompts.JEV_SOURCE_SELECTION_POLICY,
+    }
+    criteria = prompts.JEV_SOURCE_CHOICES
+    questions = {
+        name: Choice(instructions={"target_requirement": name, "task": prompts.JEV_SOURCE_CHOICE_TASK}, criteria=criteria)
+        for name in targets
+    }
+    identity = json.dumps({
+        "state": state, "questions": {name: question.model_dump(mode="json") for name, question in questions.items()},
+        "model": model,
+    }, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    reasons = {
+        "database": "由資料庫查核所需科目與資料。",
+        "full_report": "需要查閱完整財報或附註。",
+        "clarification": "請說明要查的指標或資料範圍，以便確定查詢來源。",
+        "unsupported": "此子問題需要數值資料庫及完整財報範圍以外的資料。",
+    }
+    with recorder.call("typesafe", model, "jev_source_routing", identity) as event:
+        response = client.system_one(model=model, state=state, questions=questions)
+        recorder.response(event, response)
+        choices = response.choices
+        if response.answers.keys() != targets.keys() or choices.keys() != targets.keys():
+            raise PipelineError("Jev 選擇結果與子問題不一致")
+        subquestions = []
+        for name, item in targets.items():
+            answer = choices[name]
+            if answer.choice not in criteria or answer.probabilities.keys() != criteria.keys():
+                raise PipelineError("Jev 回傳無效的來源選項")
+            scores = (answer.confidence, *answer.probabilities.values())
+            if any(not math.isfinite(score) or not 0 <= score <= 1 for score in scores):
+                raise PipelineError("Jev 的信心分數與機率必須是 0 至 1 的有限數值")
+            subquestions.append(SourceSubquestion(question=item.question, source=answer.choice,
+                                                   reason=reasons[answer.choice]))
+        plan = SourceRoutingPlan(subquestions=subquestions)
+        event["choices"] = {name: answer.model_dump(mode="json") for name, answer in choices.items()}
+        event["result"] = plan.model_dump(mode="json")
+        return plan
 
 
 class JevDatabaseQuestionRouter:

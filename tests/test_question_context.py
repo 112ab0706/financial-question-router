@@ -18,6 +18,8 @@ import prompts
 from database_catalog import load_catalog
 from group_a import AgentDispatcher, GroupARouter, GroupASystem
 from models import GroupAInput, PipelineConfig, RewriteValidationResult
+from pipeline import QuestionPipeline
+from question_context import resolve_context
 from telemetry import CallRecorder
 from test_pipeline import ROOT, openai_response
 
@@ -53,7 +55,8 @@ class QuestionContextTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.catalog = load_catalog(ROOT / "database/2025q4_accounting_items.md")
-        cls.config = PipelineConfig.model_validate_json((ROOT / "group_a_config.json").read_text())
+        cls.production_config = PipelineConfig.model_validate_json((ROOT / "group_a_config.json").read_text())
+        cls.config = cls.production_config.model_copy(update={"source_routing": None})
 
     def setUp(self):
         self.stack = ExitStack()
@@ -94,6 +97,65 @@ class QuestionContextTests(unittest.TestCase):
         jev = self.stack.enter_context(TypeSafeClient(api_key="offline-test", retry=RetryPolicy(max_retries=0),
                                                     transport=httpx2.MockTransport(jev_handler)))
         return GroupARouter(self.config, self.catalog, oa, jev)
+
+    def production_pipeline(self, **kwargs):
+        router = self.router(**kwargs)
+        return QuestionPipeline(self.production_config, router.openai, router.jev)
+
+    def test_production_retains_expressed_year_search_despite_missing_model_label(self):
+        question = "在利息支出最低的年度，權益總額是多少？"
+        pipeline = self.production_pipeline(scopes=requirements())
+        result = resolve_context(GroupAInput(original_question=question, current_company="甲公司"), pipeline)
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.requirements.year_scope, "specified")
+        self.assertEqual(result.requirements.year_evidence, "最低的年度")
+        self.assertIsNone(result.applied_year)
+        self.assertEqual(result.contextual_question, contextual(question, year=None, company="甲公司"))
+        self.assertEqual(len(self.openai_requests), 1)
+
+    def test_production_context_prompt_distinguishes_reporting_entity_from_region(self):
+        question = "2024 年比較北美與歐洲各部門的收入。"
+        scopes = requirements("specified", year_evidence="2024 年")
+        result = resolve_context(GroupAInput(original_question=question, current_company="甲公司"),
+                                 self.production_pipeline(scopes=scopes))
+        self.assertEqual(result.applied_company, "甲公司")
+        self.assertEqual(result.original_question, question)
+        request = self.openai_requests[0]
+        self.assertEqual(request["input"][0]["content"], prompts.GROUP_A_CONTEXT_REQUIREMENTS_SYSTEM_PROMPT)
+        self.assertEqual(request_payload(request), {"original_question": question})
+
+    def test_production_template_restores_only_literal_format_and_never_splices_terms(self):
+        question = "比較 2024 年與 2023 年的營收和營業（利益）。"
+        template = {**EMPTY_TEMPLATE, "Time": "2024年；2023年", "Concept": "營收"}
+        result = self.production_pipeline(template=template).prepare_question(question, verify_rewrite=True)
+        self.assertEqual(result["template"]["Time"], "2024 年；2023 年")
+        self.assertEqual(request_payload(self.openai_requests[-1])["OriginalTemplate"], result["template"])
+        self.assertEqual(result["question_used"], question)
+
+        result = self.production_pipeline(template={**template, "Concept": "營業利益"}).prepare_question(
+            question, verify_rewrite=True,
+        )
+        self.assertEqual(result["error_stage"], "validate_template")
+        self.assertEqual(result["question_used"], question)
+
+    def test_production_rewrite_retains_verbatim_authorized_context(self):
+        baseline = contextual(QUESTION, year=None, company="甲公司")
+        faithful = baseline.replace("營收", "營業收入")
+        result = self.production_pipeline(no_rewrite=False, rewritten=faithful).prepare_question(
+            baseline, verify_rewrite=True,
+        )
+        self.assertEqual(result["question_used"], faithful)
+        self.assertTrue(result["rewrite_validation"]["company_preserved"])
+        start = len(self.openai_requests)
+
+        changed = faithful.replace("甲公司", "乙公司")
+        result = self.production_pipeline(no_rewrite=False, rewritten=changed).prepare_question(
+            baseline, verify_rewrite=True,
+        )
+        self.assertEqual(result["question_used"], baseline)
+        self.assertEqual(result["reason"], "rewrite_validation_failed")
+        self.assertFalse(result["rewrite_validation"]["filters_preserved"])
+        self.assertEqual(len(self.openai_requests) - start, 3)
 
     def assert_resolution(self, result, question, *, year=None, company=None):
         resolved = result.context_resolution

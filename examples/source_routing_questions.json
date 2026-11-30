@@ -1,0 +1,92 @@
+[
+  {
+    "question_id": "db_revenue",
+    "request": {"original_question": "台積電 2025 年度合併營業收入是多少？"},
+    "gold_route": "database",
+    "rationale": "指定公司與年度，查詢損益表的營業收入。"
+  },
+  {
+    "question_id": "db_margin",
+    "request": {"original_question": "台達電 2025 年度合併營業毛利率是多少？"},
+    "gold_route": "database",
+    "rationale": "以營業毛利與營業收入計算，不需要附註。"
+  },
+  {
+    "question_id": "db_historical_availability_unknown",
+    "request": {"original_question": "聯電 2015 年底的合併資產總額是多少？"},
+    "gold_route": "database",
+    "rationale": "資產總額屬資料庫科目。2015 年資料列是否存在留待查核。"
+  },
+  {
+    "question_id": "db_frontend_defaults",
+    "request": {"original_question": "營業活動的淨現金流量是多少？", "latest_year": 2025, "current_company": "台積電"},
+    "gold_route": "database",
+    "rationale": "使用前端提供且原題缺漏的公司與年度查詢現金流量表。"
+  },
+  {
+    "question_id": "document_numeric_footnote",
+    "request": {"original_question": "台積電 2025 年度合併財報的租賃附註揭露了什麼增額借款利率區間？"},
+    "gold_route": "full_report",
+    "rationale": "所求是附註揭露的利率區間，數字形式不代表資料庫科目可取得。"
+  },
+  {
+    "question_id": "document_policy",
+    "request": {"original_question": "依台積電 2025 年度合併財報的會計政策附註，產品收入在什麼時點認列？"},
+    "gold_route": "full_report",
+    "rationale": "需要該公司財報附註的收入認列政策，無需查詢收入金額。"
+  },
+  {
+    "question_id": "document_calculation",
+    "request": {"original_question": "依台積電 2025 年度合併財報的重大客戶附註，前兩大客戶各占營收多少百分比？兩者占比相差多少個百分點？"},
+    "gold_route": "full_report",
+    "rationale": "計算的兩項輸入都來自重大客戶附註。"
+  },
+  {
+    "question_id": "both_revenue_and_policy",
+    "request": {"original_question": "台積電 2025 年度合併營收相比 2024 年成長多少，同時說明 2025 年財報附註列出的主要收入認列政策。"},
+    "gold_route": "both",
+    "rationale": "營收成長由資料庫數值計算，收入認列政策取自財報附註。"
+  },
+  {
+    "question_id": "both_cross_source_ratio",
+    "request": {"original_question": "請用資料庫裡台積電 2025 年度合併資產負債表的應收帳款淨額當分母，計算同年度財報附註揭露的最大客戶應收帳款占比。"},
+    "gold_route": "both",
+    "rationale": "客戶明細由附註取得，應收帳款淨額由資料庫取得，兩個來源共同支援一項計算。"
+  },
+  {
+    "question_id": "both_cash_flow_and_policy_en",
+    "request": {"original_question": "What was TSMC's consolidated net cash from operating activities in FY2025, and how do its FY2025 financial statement notes describe the policy for classifying cash equivalents?"},
+    "gold_route": "both",
+    "rationale": "營業活動現金流量來自現金流量表，現金等價物分類政策來自附註。"
+  },
+  {
+    "question_id": "clarify_company",
+    "request": {"original_question": "2025 年度合併資產總額是多少？"},
+    "gold_route": "database",
+    "rationale": "合併資產總額是資產負債表科目，來源可判定為數值資料庫。實際查詢時需補公司。"
+  },
+  {
+    "question_id": "clarify_metric",
+    "request": {"original_question": "台積電 2025 年度相比 2024 年的成長率是多少？"},
+    "gold_route": "clarification",
+    "rationale": "原題沒有指定要比較營業收入、淨利或其他指標。"
+  },
+  {
+    "question_id": "clarify_missing_frontend_company",
+    "request": {"original_question": "合併存貨淨額是多少？", "latest_year": 2025},
+    "gold_route": "database",
+    "rationale": "合併存貨淨額是資產負債表科目，來源可判定為數值資料庫。前端已提供年度，執行查詢前需補公司。"
+  },
+  {
+    "question_id": "unsupported_market",
+    "request": {"original_question": "台積電 2025 年 10 月 21 日在台灣證交所的收盤股價是多少？"},
+    "gold_route": "unsupported",
+    "rationale": "特定交易日的收盤價需要證交所行情資料。"
+  },
+  {
+    "question_id": "unsupported_component",
+    "request": {"original_question": "請列出聯電 2025 年合併營業收入和同一年 10 月 21 日在台灣證交所的收盤股價。"},
+    "gold_route": "unsupported",
+    "rationale": "營業收入可查資料庫，收盤價仍需專案範圍外的交易所行情，完整問題的預期路由為 unsupported。"
+  }
+]

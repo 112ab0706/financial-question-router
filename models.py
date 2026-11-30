@@ -1,5 +1,6 @@
 """模型輸出、設定與財報輸入的資料格式。"""
 
+import re
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -95,6 +96,10 @@ class JevStep(ModelStep):
     yes_threshold: float = Field(default=0.5, ge=0.0, lt=1.0)
 
 
+class JevSourceRoutingStep(ModelStep):
+    provider: Literal["jev"]
+
+
 class PipelineConfig(StrictModel):
     step1: OpenAIStep
     status_check: OpenAIStep
@@ -102,6 +107,7 @@ class PipelineConfig(StrictModel):
     step3: JevStep
     rewrite_check: OpenAIStep | None = None
     context_check: OpenAIStep | None = None
+    source_routing: OpenAIStep | JevSourceRoutingStep | None = None
     timeout_seconds: float = Field(default=60.0, gt=0.0, allow_inf_nan=False)
 
 
@@ -309,6 +315,149 @@ class PreparedQuestion(StrictModel):
 
 RoutingCheckName = Literal["missing_item", "missing_detail", "outside_catalog_information"]
 AgentRoute = Literal["database", "full_report"]
+ExecutionRoute = Literal[AgentRoute, "both"]
+GroupARoute = Literal[ExecutionRoute, "clarification", "unsupported"]
+
+
+class SourceSubquestion(StrictModel):
+    question: str
+    source: Literal[AgentRoute, "clarification", "unsupported"]
+    reason: str
+
+    @model_validator(mode="after")
+    def nonblank_fields(self) -> Self:
+        if not self.question.strip() or not self.reason.strip():
+            raise ValueError("子問題及其分流理由不得空白")
+        return self
+
+
+class SourceQuestionExcerpts(StrictModel):
+    subquestions: list[str]
+
+    @model_validator(mode="after")
+    def distinct_subquestions(self) -> Self:
+        excerpts = {question.strip() for question in self.subquestions}
+        if not excerpts or "" in excerpts or len(excerpts) != len(self.subquestions):
+            raise ValueError("必須擷取至少一個非空且不重複的子問題")
+        return self
+
+
+RequirementRole = Literal["value", "numerator", "denominator", "condition"]
+
+
+class SourceRequirement(StrictModel):
+    question: str
+    role: RequirementRole
+    context_fragments: list[str]
+
+    @model_validator(mode="after")
+    def valid_fragments(self) -> Self:
+        fragments = {fragment.strip() for fragment in self.context_fragments}
+        if not self.question.strip() or "" in fragments or len(fragments) != len(self.context_fragments):
+            raise ValueError("需求片段不可空白，適用的原文條件不可重複")
+        return self
+
+
+class SourceRequirements(StrictModel):
+    subquestions: list[SourceRequirement]
+
+    @model_validator(mode="after")
+    def distinct_targets(self) -> Self:
+        targets = {item.question.strip() for item in self.subquestions}
+        if not targets or len(targets) != len(self.subquestions):
+            raise ValueError("必須擷取至少一個不重複的查詢需求")
+        return self
+
+    def ungrounded_fragments(self, original: str) -> list[str]:
+        return [fragment for item in self.subquestions for fragment in [item.question, *item.context_fragments]
+                if fragment not in original]
+
+    def coalesce_period_values(self, original: str) -> Self:
+        """同一資料、相同限定詞、原文並列年度時，用完整比較題作為單一查詢。"""
+        parts = self.subquestions
+        scope = set(parts[0].context_fragments)
+        if len(parts) < 2 or not scope or self.ungrounded_fragments(original):
+            return self
+        if any(item.role != "value" or set(item.context_fragments) != scope for item in parts):
+            return self
+        # 並列年度之後仍可能用指代把不同條件分配給各年度。
+        period_references = (
+            r"[前後后](?:者|一(?:個|个)?年度?)"
+            r"|(?:分[別别]|各自|依序)\s*(?:依|以|用|採|采|按|從|从|根據|根据|基[於于])"
+            r"|\b(?:former|latter|respectively"
+            r"|(?:earlier|later|previous|following)\s+(?:fiscal\s+)?(?:year|period))\b"
+        )
+        if re.search(period_references, original, re.I):
+            return self
+        year = r"(?:19|20|21)[0-9]{2}"
+        if not re.search(rf"{year}\s*年|\b(?:FY|years?)\s*{year}", original, re.I):
+            return self
+        period = rf"(?:FY\s*)?({year})\s*(?:年度?)?"
+        matches = [re.fullmatch(period, item.question.strip(), re.I) for item in parts]
+        if not all(matches):
+            return self
+        mentions = list(re.finditer(rf"(?<![0-9]){year}(?![0-9])", original))
+        if sorted(m[1] for m in matches) != sorted(m[0] for m in mentions):
+            return self
+        # 分開敘述的兩個年度可能各有限定的來源。只合併原題的連續年度列舉。
+        joiner = r"\s*(?:年度?\s*)?(?:與|和|及|、|,|，|至|到|[-–~～]|and|to|vs\.?)\s*(?:FY\s*)?"
+        for left, right in zip(mentions, mentions[1:]):
+            if not re.fullmatch(joiner, original[left.end():right.start()], re.I):
+                return self
+        return type(self)(subquestions=[SourceRequirement(question=original, role="value", context_fragments=[])])
+
+
+class QuestionSpan(StrictModel):
+    start: int
+    end: int
+
+    def extract(self, original: str) -> str:
+        if not 0 <= self.start <= self.end < len(original):
+            raise ValueError("摘錄的起訖位置超出原題或順序錯誤")
+        return original[self.start:self.end + 1]
+
+
+class RequirementSpans(StrictModel):
+    question: QuestionSpan
+    role: RequirementRole
+    context_fragments: list[QuestionSpan]
+
+
+class SourceRequirementSpans(StrictModel):
+    subquestions: list[RequirementSpans]
+
+    def extract(self, original: str) -> SourceRequirements:
+        return SourceRequirements(subquestions=[
+            SourceRequirement(question=item.question.extract(original), role=item.role,
+                              context_fragments=[span.extract(original) for span in item.context_fragments])
+            for item in self.subquestions
+        ])
+
+
+class SourceRoutingPlan(StrictModel):
+    subquestions: list[SourceSubquestion]
+
+    @model_validator(mode="after")
+    def distinct_subquestions(self) -> Self:
+        excerpts = {item.question.strip() for item in self.subquestions}
+        if not excerpts or len(excerpts) != len(self.subquestions):
+            raise ValueError("來源計畫必須包含不重複的子問題")
+        return self
+
+    @property
+    def route(self) -> GroupARoute:
+        sources = {item.source for item in self.subquestions}
+        if "clarification" in sources:
+            return "clarification"
+        if "unsupported" in sources:
+            return "unsupported"
+        if len(sources) == 2:
+            return "both"
+        return "database" if "database" in sources else "full_report"
+
+    @property
+    def needs_full_report(self) -> bool | None:
+        return {"database": False, "full_report": True, "both": True}.get(self.route)
 
 
 class JevRoutingResult(StrictModel):
@@ -337,15 +486,21 @@ class JevRoutingResult(StrictModel):
 
 
 class GroupARoutingResult(StrictModel):
-    pipeline_version: Literal["group_a_context_v2"] = "group_a_context_v2"
+    pipeline_version: Literal[
+        "group_a_context_v2", "group_a_source_routing_v1", "group_a_jev_source_routing_v1",
+        "group_a_jev_source_routing_v2", "group_a_jev_source_routing_v3", "group_a_jev_source_routing_v3_1",
+    ] = "group_a_context_v2"
     bool_semantics: Literal["needs_full_report"] = "needs_full_report"
     status: Literal["completed", "error"]
     original_question: str
     preprocessing: PreparedQuestion
     context_resolution: ContextResolution | None = None
-    route: AgentRoute | None = None
+    route: GroupARoute | None = None
     needs_full_report: bool | None = None
     judgment: JevRoutingResult | None = None
+    source_plan: SourceRoutingPlan | None = None
+    source_requirements: SourceRequirements | None = None
+    catalog_sha256: str | None = None
     # 查核責任交給資料庫 agent；分流結果不表示已查過 SQLite。
     data_availability: Literal["delegated_to_database_agent"] = "delegated_to_database_agent"
     error_type: str | None = None
@@ -360,24 +515,50 @@ class GroupARoutingResult(StrictModel):
                     or self.preprocessing.contextual_question != self.context_resolution.contextual_question):
                 raise ValueError("前處理上下文不一致")
             if self.status == "completed" and self.context_resolution.status == "error":
-                raise ValueError("上下文處理失敗不得調用 agent")
+                missing_context = self.context_resolution.error_type == "MissingContextParameters"
+                can_plan_without_lookup = self.pipeline_version in (
+                    "group_a_jev_source_routing_v2", "group_a_jev_source_routing_v3", "group_a_jev_source_routing_v3_1",
+                )
+                if not missing_context or (self.route != "clarification" and not can_plan_without_lookup):
+                    raise ValueError("上下文發生服務錯誤時不能完成來源分流")
         elif self.preprocessing.contextual_question not in (None, self.original_question):
             raise ValueError("補入上下文必須有套用紀錄")
         if self.status == "completed":
-            if self.judgment is None or self.needs_full_report is None:
-                raise ValueError("完成分流必須有判斷結果")
-            expected = "full_report" if self.needs_full_report else "database"
-            if self.route != expected or self.needs_full_report != self.judgment.needs_full_report:
-                raise ValueError("agent 路徑與判斷不一致")
             if self.error_type is not None or self.error_stage is not None:
                 raise ValueError("完成分流不能包含服務錯誤")
-        elif self.route is not None or self.needs_full_report is not None or self.judgment is not None:
-            raise ValueError("服務錯誤不能變成布林分流結果")
+            if self.pipeline_version != "group_a_context_v2":
+                self._validate_source_plan()
+            else:
+                if self.judgment is None or self.needs_full_report is None or self.source_plan is not None:
+                    raise ValueError("二元分流必須有 Jev 判斷結果")
+                expected = "full_report" if self.needs_full_report else "database"
+                if self.route != expected or self.needs_full_report != self.judgment.needs_full_report:
+                    raise ValueError("agent 路徑與判斷不一致")
+        elif any(value is not None for value in (
+            self.route, self.needs_full_report, self.judgment, self.source_plan, self.source_requirements,
+        )):
+            raise ValueError("服務錯誤不得包含分流結果")
         return self
+
+    def _validate_source_plan(self) -> None:
+        if self.source_plan is None or self.judgment is not None or not self.catalog_sha256:
+            raise ValueError("完成來源分流必須有子問題計畫與科目雜湊")
+        if (self.pipeline_version in ("group_a_jev_source_routing_v3", "group_a_jev_source_routing_v3_1")
+                and self.source_requirements is None):
+            raise ValueError("新版分流必須保留交給 Jev 判斷的需求與限定條件")
+        if any(item.question not in self.original_question for item in self.source_plan.subquestions):
+            raise ValueError("子問題必須取自使用者原文")
+        if self.source_requirements is not None:
+            if (self.source_requirements.ungrounded_fragments(self.original_question)
+                    or [item.question for item in self.source_requirements.subquestions]
+                    != [item.question for item in self.source_plan.subquestions]):
+                raise ValueError("來源計畫和適用條件必須對應原題與相同的子問題")
+        if self.route != self.source_plan.route or self.needs_full_report != self.source_plan.needs_full_report:
+            raise ValueError("agent 路徑與來源計畫不一致")
 
 
 class AgentResponse(StrictModel):
-    status: Literal["completed", "needs_full_report", "insufficient_data", "error"]
+    status: Literal["completed", "needs_full_report", "insufficient_data", "clarification", "error"]
     answer: JsonValue = None
     reason: str = ""
     error_type: str | None = None
@@ -393,6 +574,7 @@ class AgentResponse(StrictModel):
 
 class AgentAttempt(StrictModel):
     route: AgentRoute
+    subquestions: list[str] = Field(default_factory=list)
     response: AgentResponse
 
 
@@ -405,6 +587,8 @@ class AgentRequest(StrictModel):
     applied_company: str | None = None
     routing: GroupARoutingResult
     task: str
+    subquestions: list[SourceSubquestion] = Field(default_factory=list)
+    requirements: list[SourceRequirement] = Field(default_factory=list)
     previous_attempts: list[AgentAttempt] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -425,8 +609,10 @@ class AgentRequest(StrictModel):
 
 class GroupAExecutionResult(StrictModel):
     routing: GroupARoutingResult
-    status: Literal["completed", "awaiting_agent", "routing_error", "agent_error", "insufficient_data"]
-    final_route: AgentRoute | None = None
+    status: Literal[
+        "completed", "awaiting_agent", "routing_error", "agent_error", "insufficient_data", "clarification", "unsupported",
+    ]
+    final_route: ExecutionRoute | None = None
     answer: JsonValue = None
     reason: str = ""
     attempts: list[AgentAttempt] = Field(default_factory=list)

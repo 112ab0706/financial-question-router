@@ -13,10 +13,10 @@ from telemetry import CallRecorder
 
 import prompts
 from models import (
-    AnswerabilityResult, FinancialReport, OpenAIStep, PipelineConfig, QuestionTemplate,
+    AnswerabilityResult, FinancialReport, JevSourceRoutingStep, OpenAIStep, PipelineConfig, QuestionTemplate,
     RewriteResult, RewriteValidationResult, StatusResult,
 )
-from rewrite_validation import local_rewrite_check, validate_template_fragments
+from rewrite_validation import anchor_template_fragments, local_rewrite_check, validate_template_fragments
 
 ParsedModel = TypeVar("ParsedModel", bound=BaseModel)
 
@@ -78,29 +78,29 @@ class QuestionPipeline:
             self.openai, self.recorder, step, system_prompt, task, payload, output_type,
         )
 
-    def extract_template(self, question: str) -> QuestionTemplate:
+    def extract_template(self, question: str, *, protected: bool = False) -> QuestionTemplate:
         return self._ask_openai(
-            self.config.step1, prompts.STEP1_SYSTEM_PROMPT,
+            self.config.step1, prompts.GROUP_A_STEP1_SYSTEM_PROMPT if protected else prompts.STEP1_SYSTEM_PROMPT,
             prompts.STEP1_TASK, {"user_question": question}, QuestionTemplate,
         )
 
     def classify_status(
-        self, question: str, template: QuestionTemplate,
+        self, question: str, template: QuestionTemplate, *, protected: bool = False,
     ) -> StatusResult:
         return self._ask_openai(
-            self.config.status_check, prompts.STATUS_SYSTEM_PROMPT,
+            self.config.status_check, prompts.GROUP_A_STATUS_SYSTEM_PROMPT if protected else prompts.STATUS_SYSTEM_PROMPT,
             prompts.STATUS_TASK,
             {"user_question": question, "OriginalTemplate": template.model_dump()},
             StatusResult,
         )
 
     def rewrite_question(
-        self, question: str, template: QuestionTemplate, classification: StatusResult,
+        self, question: str, template: QuestionTemplate, classification: StatusResult, *, protected: bool = False,
     ) -> RewriteResult:
         if classification.status != "rewrite":
             raise ValueError("只有 status=rewrite 才呼叫改寫模型；no_rewrite 使用原題")
         return self._ask_openai(
-            self.config.step2, prompts.STEP2_SYSTEM_PROMPT,
+            self.config.step2, prompts.GROUP_A_STEP2_SYSTEM_PROMPT if protected else prompts.STEP2_SYSTEM_PROMPT,
             prompts.STEP2_TASK,
             {
                 "user_question": question, "OriginalTemplate": template.model_dump(),
@@ -164,13 +164,14 @@ class QuestionPipeline:
             AnswerabilityResult,
         ).answerable
 
-    def validate_rewrite(self, original: str, rewritten: str) -> RewriteValidationResult:
-        local_result = local_rewrite_check(original, rewritten)
+    def validate_rewrite(self, original: str, rewritten: str, *, protected: bool = False) -> RewriteValidationResult:
+        local_result = local_rewrite_check(original, rewritten, preserve_context_line=protected)
         if local_result is not None:
             return local_result
         return self._ask_openai(
             self.config.rewrite_check or self.config.step2,
-            prompts.REWRITE_VALIDATION_SYSTEM_PROMPT, prompts.REWRITE_VALIDATION_TASK,
+            prompts.GROUP_A_REWRITE_VALIDATION_SYSTEM_PROMPT if protected else prompts.REWRITE_VALIDATION_SYSTEM_PROMPT,
+            prompts.REWRITE_VALIDATION_TASK,
             {"original_question": original, "rewritten_question": rewritten},
             RewriteValidationResult,
         )
@@ -185,21 +186,26 @@ class QuestionPipeline:
         }
         if verify_rewrite:
             prepared["rewrite_validation"] = None
+        protected = verify_rewrite and isinstance(self.config.source_routing, JevSourceRoutingStep)
         stage = "extract_template"
         try:
-            template = self.extract_template(question)
+            template = self.extract_template(question, protected=protected)
             prepared["template"] = template.model_dump(mode="json")
             if verify_rewrite:
                 stage = "validate_template"
-                validate_template_fragments(question, template)
+                if protected:
+                    template = anchor_template_fragments(question, template)
+                    prepared["template"] = template.model_dump(mode="json")
+                else:
+                    validate_template_fragments(question, template)
             stage = "classify_status"
-            classification = self.classify_status(question, template)
+            classification = self.classify_status(question, template, protected=protected)
             prepared["classification"] = classification.model_dump(mode="json", by_alias=True)
             if classification.status == "no_rewrite":
                 prepared["reason"] = "no_rewrite"
                 return prepared
             stage = "rewrite_question"
-            rewrite = self.rewrite_question(question, template, classification)
+            rewrite = self.rewrite_question(question, template, classification, protected=protected)
             prepared["rewrite"] = rewrite.model_dump(mode="json", by_alias=True)
             if rewrite.can_rewrite:
                 if verify_rewrite and rewrite.rewritten_question == question:
@@ -207,7 +213,7 @@ class QuestionPipeline:
                     return prepared
                 if verify_rewrite and rewrite.rewritten_question != question:
                     stage = "validate_rewrite"
-                    validation = self.validate_rewrite(question, rewrite.rewritten_question)
+                    validation = self.validate_rewrite(question, rewrite.rewritten_question, protected=protected)
                     prepared["rewrite_validation"] = validation.model_dump(mode="json")
                     if not validation.is_faithful:
                         prepared["reason"] = "rewrite_validation_failed"

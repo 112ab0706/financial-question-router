@@ -4,8 +4,15 @@ import re
 import unicodedata
 
 import prompts
-from models import ContextRequirements, ContextResolution, GroupAInput, contextualize_question
+from models import ContextRequirements, ContextResolution, GroupAInput, JevSourceRoutingStep, contextualize_question
 from pipeline import QuestionPipeline, ask_openai
+
+YEAR_SEARCH = re.compile(
+    r"哪一?年(?:度|份)?|哪個(?:財務)?年度|何年|"
+    r"(?:最高|最低|最大|最小|最多|最少)\s*(?:的\s*)?(?:年度|年份)|"
+    r"\b(?:which|every|each|all)\s+(?:fiscal\s+)?years?\b",
+    re.I,
+)
 
 
 def parse_group_a_input(value: str | GroupAInput | dict) -> GroupAInput:
@@ -46,12 +53,21 @@ def resolve_context(request: GroupAInput, pipeline: QuestionPipeline) -> Context
         return ContextResolution(status="skipped", **values)
     try:
         # 只分析原題；未採用的前端值不影響必要性判斷。
+        protected = isinstance(pipeline.config.source_routing, JevSourceRoutingStep)
         requirements = ask_openai(
             pipeline.openai, pipeline.recorder,
             pipeline.config.context_check or pipeline.config.status_check,
-            prompts.CONTEXT_REQUIREMENTS_SYSTEM_PROMPT, prompts.CONTEXT_REQUIREMENTS_TASK,
+            prompts.GROUP_A_CONTEXT_REQUIREMENTS_SYSTEM_PROMPT if protected else prompts.CONTEXT_REQUIREMENTS_SYSTEM_PROMPT,
+            prompts.CONTEXT_REQUIREMENTS_TASK,
             {"original_question": request.original_question}, ContextRequirements,
         )
+        if protected and requirements.year_scope != "specified":
+            year_search = YEAR_SEARCH.search(request.original_question)
+            if year_search:
+                requirements = requirements.model_copy(update={
+                    "year_scope": "specified", "year_evidence": year_search[0],
+                    "reason": "已依原題保留年度搜尋條件。" + requirements.reason,
+                })
         validate_requirements(request, requirements)
         year = request.latest_year if requirements.year_scope == "missing" else None
         company = request.current_company if requirements.company_scope == "missing" else None

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="A 組：保護改寫原意後交由 Jev 分流，輸出 JSON")
+    parser = argparse.ArgumentParser(description="A 組：保護問題原意後規劃資料來源，輸出 JSON")
     parser.add_argument("question", nargs="?", help="USER 原始問題")
     parser.add_argument("--latest-year", type=int, help="前端提供的最新資料年度（西元整數）")
     parser.add_argument("--current-company", help="前端提供的當前公司名稱或代號")

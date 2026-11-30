@@ -32,7 +32,9 @@ class GroupATests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.catalog = load_catalog(ROOT / "database/2025q4_accounting_items.md")
-        cls.config = PipelineConfig.model_validate_json((ROOT / "group_a_config.json").read_text())
+        cls.config = PipelineConfig.model_validate_json((ROOT / "group_a_config.json").read_text()).model_copy(
+            update={"source_routing": None},
+        )
 
     def setUp(self):
         self.stack = ExitStack()

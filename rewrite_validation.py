@@ -16,6 +16,29 @@ def validate_template_fragments(question: str, template: QuestionTemplate) -> No
             raise ValueError("template 必須為原文片段或 null")
 
 
+def anchor_template_fragments(question: str, template: QuestionTemplate) -> QuestionTemplate:
+    """找回唯一的同字原文片段，修復模型遺漏或加入的行內空白。"""
+    anchored = {}
+    for field, value in template.model_dump().items():
+        if value is None:
+            anchored[field] = None
+            continue
+        fragments = []
+        for piece in re.split(r"[；;]", value):
+            fragment = piece.strip()
+            if fragment and fragment in question:
+                fragments.append(fragment)
+                continue
+            characters = re.sub(r"\s+", "", fragment)
+            pattern = r"[^\S\r\n]*".join(map(re.escape, characters))
+            matches = set(re.findall(pattern, question)) if pattern else set()
+            if len(matches) != 1:
+                raise ValueError("template 必須對應唯一的原文片段或 null")
+            fragments.append(matches.pop())
+        anchored[field] = "；".join(fragments)
+    return QuestionTemplate.model_validate(anchored)
+
+
 def _normalize(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     # 民國年可換算，但必須是相同實際年度。
@@ -24,11 +47,18 @@ def _normalize(text: str) -> str:
     return re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", text)
 
 
-def local_rewrite_check(original: str, rewritten: str) -> RewriteValidationResult | None:
+def local_rewrite_check(original: str, rewritten: str, *, preserve_context_line: bool = False) -> RewriteValidationResult | None:
     """確定遺失／替換年份、數字或幣別即拒絕，不以文字相似度宣稱語意正確。"""
     before, after = _normalize(original), _normalize(rewritten)
     issues = {}
     reasons = []
+    context_start = "（系統補入查詢條件："
+    if preserve_context_line:
+        original_line = original.rsplit("\n", 1)[-1]
+        rewritten_line = rewritten.rsplit("\n", 1)[-1]
+        if original_line.startswith(context_start) and original_line.endswith("）") and rewritten_line != original_line:
+            issues["filters_preserved"] = False
+            reasons.append("未逐字保留已授權的查詢條件")
     years = r"(?<!\d)(?:19|20|21)\d{2}(?!\d)"
     if set(re.findall(years, before)) != set(re.findall(years, after)):
         issues["period_preserved"] = False

@@ -13,10 +13,10 @@ import httpx2
 from openai import OpenAI
 from typesafe_sdk import RetryPolicy, TypeSafeClient
 
-import main_a
+import route_question
 import prompts
 from database_catalog import load_catalog
-from group_a import AgentDispatcher, GroupARouter, GroupASystem
+from router import AgentDispatcher, GroupARouter, GroupASystem
 from models import GroupAInput, PipelineConfig, RewriteValidationResult
 from pipeline import QuestionPipeline
 from question_context import resolve_context
@@ -55,7 +55,7 @@ class QuestionContextTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.catalog = load_catalog(ROOT / "database/2025q4_accounting_items.md")
-        cls.production_config = PipelineConfig.model_validate_json((ROOT / "group_a_config.json").read_text())
+        cls.production_config = PipelineConfig.model_validate_json((ROOT / "router_config.json").read_text())
         cls.config = cls.production_config.model_copy(update={"source_routing": None})
 
     def setUp(self):
@@ -439,10 +439,10 @@ class QuestionContextTests(unittest.TestCase):
     def test_cli_year_company_flags_and_log_preserve_frontend_and_applied_conditions(self):
         router = self.router()
         with tempfile.TemporaryDirectory(dir=ROOT) as directory, \
-                patch("main_a.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
+                patch("route_question.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
                 redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()):
             path = Path(directory) / "route.json"
-            code = main_a.main([QUESTION, "--latest-year", "2025", "--current-company", "台積電", "--log", str(path)])
+            code = route_question.main([QUESTION, "--latest-year", "2025", "--current-company", "台積電", "--log", str(path)])
             payload = json.loads(stdout.getvalue())
             saved = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(code, 0)
@@ -459,12 +459,12 @@ class QuestionContextTests(unittest.TestCase):
     def test_cli_frontend_json_file_is_accepted_without_positional_question(self):
         router = self.router()
         with tempfile.TemporaryDirectory(dir=ROOT) as directory, \
-                patch("main_a.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
+                patch("route_question.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
                 redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()):
             path = Path(directory) / "frontend.json"
             path.write_text(json.dumps({"original_question": QUESTION, "latest_year": 2025,
                                        "current_company": "台積電"}, ensure_ascii=False), encoding="utf-8")
-            code = main_a.main(["--input-json", str(path)])
+            code = route_question.main(["--input-json", str(path)])
             payload = json.loads(stdout.getvalue())
         self.assertEqual(code, 0)
         self.assertEqual(payload["context_resolution"]["contextual_question"], contextual())
@@ -472,9 +472,9 @@ class QuestionContextTests(unittest.TestCase):
 
     def test_cli_context_resolution_error_has_nonzero_exit_and_null_route(self):
         router = self.router(oa_error="ContextRequirements")
-        with patch("main_a.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
+        with patch("route_question.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
                 redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()):
-            code = main_a.main([QUESTION, "--latest-year", "2025", "--current-company", "台積電"])
+            code = route_question.main([QUESTION, "--latest-year", "2025", "--current-company", "台積電"])
             payload = json.loads(stdout.getvalue())
         self.assertEqual(code, 1)
         self.assertEqual(payload["context_resolution"]["status"], "error")
@@ -484,19 +484,19 @@ class QuestionContextTests(unittest.TestCase):
 
     def test_cli_json_file_cannot_be_mixed_with_positional_or_default_flags(self):
         for extra in ([QUESTION], ["--latest-year", "2025"], ["--current-company", "台積電"]):
-            with self.subTest(extra=extra), patch("main_a.route_group_a") as route, \
+            with self.subTest(extra=extra), patch("route_question.route_group_a") as route, \
                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-                main_a.main(["--input-json", str(ROOT / "unused-frontend.json"), *extra])
+                route_question.main(["--input-json", str(ROOT / "unused-frontend.json"), *extra])
             self.assertEqual(error.exception.code, 2)
             route.assert_not_called()
 
     def test_cli_invalid_frontend_json_stops_before_api_calls(self):
         for contents in ("{", "[]", json.dumps({"original_question": QUESTION, "latest_year": "2025"})):
             with self.subTest(contents=contents), tempfile.TemporaryDirectory(dir=ROOT) as directory, \
-                    patch("main_a.route_group_a") as route, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    patch("route_question.route_group_a") as route, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 path = Path(directory) / "frontend.json"
                 path.write_text(contents, encoding="utf-8")
-                code = main_a.main(["--input-json", str(path)])
+                code = route_question.main(["--input-json", str(path)])
                 self.assertEqual(code, 1)
                 route.assert_not_called()
 

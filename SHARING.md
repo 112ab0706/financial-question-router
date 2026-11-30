@@ -1,6 +1,6 @@
 # 組員取得與協作
 
-這個專案已建立 Git 版本庫，預設分支為 `main`。專題使用 `main_a.py` 與 `group_a.py` 的 A 組流程。問題改寫與 agent 交接在本專案處理；SQLite 查核及實際答案由組員的 agent 負責。
+這個專案已建立 Git 版本庫，預設分支為 `main`。正式分流入口是 `route_question.py`，路由與交接由 `router.py` 處理。問題改寫與 agent 交接在本專案處理；SQLite 查核及實際答案由組員的 agent 負責。
 
 ## 取得專案
 
@@ -45,10 +45,10 @@ Copy-Item .env.example .env
 專題 A 入口（會呼叫模型 API）：
 
 ```powershell
-.\.venv\Scripts\python.exe main_a.py "甲公司2025年的營收是多少？"
+.\.venv\Scripts\python.exe route_question.py "甲公司2025年的營收是多少？"
 ```
 
-agent 接入方式見 [README](README.md) 與 [接入範例](examples/group_a_integration.py)。
+agent 接入方式見 [README](README.md) 與 [接入範例](examples/agent_integration.py)。
 
 ## 提交與協作
 
@@ -64,7 +64,7 @@ git status
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 git diff
-git add group_a.py
+git add router.py
 git commit -m "Improve agent integration"
 ```
 

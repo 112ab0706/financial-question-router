@@ -12,17 +12,17 @@ python -m venv .venv
 cp .env.example .env
 ```
 
-OpenAI 負責查詢條件判斷、改寫與驗證，以及從原文摘錄需求。預設模型與 Jev 來源規劃設定在 [group_a_config.json](group_a_config.json)，數值資料庫的科目範圍取自 [四大財務報表科目清單](database/2025q4_accounting_items.md)。
+OpenAI 負責查詢條件判斷、改寫與驗證，以及從原文摘錄需求。預設模型與 Jev 來源規劃設定在 [router_config.json](router_config.json)，數值資料庫的科目範圍取自 [四大財務報表科目清單](database/2025q4_accounting_items.md)。
 
 ## 執行範例
 
 以下範例會呼叫模型 API。營收成長使用數值資料庫，收入認列政策查完整財報附註，整題預期回傳 `route: both`。
 
 ```bash
-.venv/bin/python main_a.py "台積電 2025 年度合併營收相比 2024 年成長多少，同時說明 2025 年財報附註列出的主要收入認列政策。"
+.venv/bin/python route_question.py "台積電 2025 年度合併營收相比 2024 年成長多少，同時說明 2025 年財報附註列出的主要收入認列政策。"
 ```
 
-前端也可用 `--input-json` 傳入 `original_question`、`latest_year`（西元整數）與 `current_company`（公司名稱或代號）。程式只補入必要且原題缺少的條件。[前端 JSON 範例](examples/group_a_frontend_request.json)
+前端也可用 `--input-json` 傳入 `original_question`、`latest_year`（西元整數）與 `current_company`（公司名稱或代號）。程式只補入必要且原題缺少的條件。[前端 JSON 範例](examples/question_request.json)
 
 | `route` | 意義 |
 | --- | --- |
@@ -38,7 +38,7 @@ OpenAI 負責查詢條件判斷、改寫與驗證，以及從原文摘錄需求�
 
 ## 接入 agent
 
-把查詢函式傳給 `run_question` 的 `database_agent` 和 `full_report_agent`。各 agent 接收自己的 `subquestions` 及 `requirements`，並參照 `contextual_question` 中的完整題意。資料庫 agent 應確認公司、期間及明細在實際資料中可用，回傳 `needs_full_report` 或 `insufficient_data` 時會轉交完整財報。若執行查詢仍缺必要條件，系統會先要求釐清。兩個 agent 的個別回覆可從 `attempts` 讀取。[Python 整合範例](examples/group_a_integration.py)
+把查詢函式傳給 `run_question` 的 `database_agent` 和 `full_report_agent`。各 agent 接收自己的 `subquestions` 及 `requirements`，並參照 `contextual_question` 中的完整題意。資料庫 agent 應確認公司、期間及明細在實際資料中可用，回傳 `needs_full_report` 或 `insufficient_data` 時會轉交完整財報。若執行查詢仍缺必要條件，系統會先要求釐清。兩個 agent 的個別回覆可從 `attempts` 讀取。[Python 整合範例](examples/agent_integration.py)
 
 ## 離線測試
 

@@ -13,7 +13,7 @@ from typesafe_sdk import RetryPolicy, TypeSafeClient
 
 from database_catalog import load_catalog
 from database_routing import plan_jev_sources
-from group_a import AgentDispatcher, GroupARouter, GroupASystem
+from router import AgentDispatcher, GroupARouter, GroupASystem
 from models import PipelineConfig, SourceQuestionExcerpts, SourceRequirements
 from telemetry import CallRecorder
 from test_pipeline import ROOT, openai_response
@@ -51,7 +51,7 @@ class RoutingRequirementsTests(unittest.TestCase):
     def setUpClass(cls):
         cls.catalog = load_catalog(ROOT / "database/2025q4_accounting_items.md")
         cls.config = PipelineConfig.model_validate_json(
-            (ROOT / "group_a_config.json").read_text(encoding="utf-8"),
+            (ROOT / "router_config.json").read_text(encoding="utf-8"),
         )
 
     def setUp(self):

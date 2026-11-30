@@ -11,10 +11,10 @@ import httpx2
 from openai import OpenAI
 from typesafe_sdk import RetryPolicy, TypeSafeClient
 
-import main_a
+import route_question
 import prompts
 from database_catalog import load_catalog
-from group_a import AgentDispatcher, GroupARouter, GroupASystem, route_group_a
+from router import AgentDispatcher, GroupARouter, GroupASystem, route_group_a
 from models import AgentResponse, PipelineConfig, QuestionTemplate, RewriteValidationResult
 from rewrite_validation import local_rewrite_check, validate_template_fragments
 from telemetry import CallRecorder
@@ -32,7 +32,7 @@ class GroupATests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.catalog = load_catalog(ROOT / "database/2025q4_accounting_items.md")
-        cls.config = PipelineConfig.model_validate_json((ROOT / "group_a_config.json").read_text()).model_copy(
+        cls.config = PipelineConfig.model_validate_json((ROOT / "router_config.json").read_text()).model_copy(
             update={"source_routing": None},
         )
 
@@ -243,10 +243,10 @@ class GroupATests(unittest.TestCase):
     def test_cli_json_and_cost_log(self):
         router = self.router()
         with tempfile.TemporaryDirectory(dir=ROOT) as directory, \
-                patch("main_a.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
+                patch("route_question.route_group_a", side_effect=lambda q, c, config, log: router.route(q, log)), \
                 redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()):
             path = Path(directory) / "route.json"
-            code = main_a.main([ORIGINAL, "--log", str(path)])
+            code = route_question.main([ORIGINAL, "--log", str(path)])
             payload = json.loads(stdout.getvalue())
             saved = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(code, 0)
@@ -259,14 +259,14 @@ class GroupATests(unittest.TestCase):
 
     def test_cli_routing_error_keeps_null_result_and_nonzero_exit(self):
         result = self.router(jev_error=True).route(ORIGINAL)
-        with patch("main_a.route_group_a", return_value=result), redirect_stdout(io.StringIO()) as stdout:
-            code = main_a.main([ORIGINAL])
+        with patch("route_question.route_group_a", return_value=result), redirect_stdout(io.StringIO()) as stdout:
+            code = route_question.main([ORIGINAL])
         self.assertEqual(code, 1)
         self.assertIsNone(json.loads(stdout.getvalue())["needs_full_report"])
 
     def test_managed_entry_needs_both_keys_without_calling_api(self):
         with patch.dict("os.environ", {"OPENAI_API_KEY": "", "TYPESAFE_API_KEY": ""}), \
-                patch("group_a.OpenAI") as client, self.assertRaises(ValueError):
+                patch("router.OpenAI") as client, self.assertRaises(ValueError):
             route_group_a(ORIGINAL, self.catalog, self.config)
         client.assert_not_called()
 

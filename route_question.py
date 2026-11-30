@@ -7,7 +7,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from database_catalog import load_catalog
-from group_a import route_group_a
+from router import route_group_a
 from models import GroupAInput, PipelineConfig
 from telemetry import CallRecorder, load_pricing
 
@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--current-company", help="前端提供的當前公司名稱或代號")
     parser.add_argument("--input-json", type=Path, help="含 original_question/latest_year/current_company 的前端 JSON 檔")
     parser.add_argument("--catalog", type=Path, default=ROOT / "database/2025q4_accounting_items.md")
-    parser.add_argument("--config", type=Path, default=ROOT / "group_a_config.json")
+    parser.add_argument("--config", type=Path, default=ROOT / "router_config.json")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--pricing", type=Path, default=ROOT / "pricing.json")
     args = parser.parse_args(argv)

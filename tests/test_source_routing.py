@@ -12,9 +12,9 @@ import httpx2
 from openai import OpenAI
 from typesafe_sdk import RetryPolicy, TypeSafeClient
 
-import main_a
+import route_question
 from database_catalog import load_catalog
-from group_a import AgentDispatcher, GroupARouter, GroupASystem, route_group_a
+from router import AgentDispatcher, GroupARouter, GroupASystem, route_group_a
 from models import PipelineConfig
 from telemetry import CallRecorder
 from test_pipeline import ROOT, openai_response
@@ -47,7 +47,7 @@ class SourceRoutingTests(unittest.TestCase):
     def setUpClass(cls):
         cls.catalog = load_catalog(ROOT / "database/2025q4_accounting_items.md")
         cls.config = PipelineConfig.model_validate_json(
-            (ROOT / "group_a_config.json").read_text(encoding="utf-8"),
+            (ROOT / "router_config.json").read_text(encoding="utf-8"),
         )
 
     def setUp(self):
@@ -121,9 +121,9 @@ class SourceRoutingTests(unittest.TestCase):
         openai = self.openai_client(planned)
         jev = self.jev_client(planned)
         with (patch.dict(os.environ, {"OPENAI_API_KEY": "offline-openai", "TYPESAFE_API_KEY": "offline-jev"}),
-              patch("group_a.OpenAI", return_value=openai), patch("group_a.TypeSafeClient", return_value=jev),
+              patch("router.OpenAI", return_value=openai), patch("router.TypeSafeClient", return_value=jev),
               redirect_stdout(StringIO()) as stdout):
-            code = main_a.main([QUESTION])
+            code = route_question.main([QUESTION])
 
         self.assertEqual(code, 0)
         payload = json.loads(stdout.getvalue())
@@ -137,9 +137,9 @@ class SourceRoutingTests(unittest.TestCase):
 
     def test_default_cli_requires_jev_credentials(self):
         with (patch.dict(os.environ, {"OPENAI_API_KEY": "offline-openai", "TYPESAFE_API_KEY": ""}),
-              patch("group_a.OpenAI") as openai, patch("group_a.TypeSafeClient") as jev,
+              patch("router.OpenAI") as openai, patch("router.TypeSafeClient") as jev,
               redirect_stderr(StringIO()) as stderr):
-            code = main_a.main([QUESTION])
+            code = route_question.main([QUESTION])
 
         self.assertEqual(code, 1)
         self.assertTrue(stderr.getvalue().strip())
@@ -153,7 +153,7 @@ class SourceRoutingTests(unittest.TestCase):
         planned = [subquestion(NUMERIC, "database"), subquestion(REPORT, "full_report")]
         client = self.openai_client(planned)
         with (patch.dict(os.environ, {"OPENAI_API_KEY": "offline-openai", "TYPESAFE_API_KEY": ""}),
-              patch("group_a.OpenAI", return_value=client), patch("group_a.TypeSafeClient") as jev):
+              patch("router.OpenAI", return_value=client), patch("router.TypeSafeClient") as jev):
             result = route_group_a(QUESTION, self.catalog, config)
 
         self.assertEqual(result.route, "both")

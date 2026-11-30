@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from pydantic import Field, TypeAdapter
 
 from database_catalog import DatabaseCatalog, load_catalog
-from group_a import route_group_a
+from router import route_group_a
 from models import GroupAInput, GroupARoute, JevSourceRoutingStep, PipelineConfig, StrictModel
 
 ROOT = Path(__file__).resolve().parent
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="評估 A 組資料來源分流，只評路由，不呼叫資料 agent")
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument("--catalog", type=Path, default=ROOT / "database/2025q4_accounting_items.md")
-    parser.add_argument("--config", type=Path, default=ROOT / "group_a_config.json")
+    parser.add_argument("--config", type=Path, default=ROOT / "router_config.json")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--live", action="store_true", help="執行正式分流，會呼叫付費模型 API")
     mode.add_argument("--predictions", type=Path, help="離線 JSON 物件，鍵為題目 ID，值為路由或 null")

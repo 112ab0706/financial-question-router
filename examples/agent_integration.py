@@ -5,7 +5,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from database_catalog import load_catalog
-from group_a import AgentDispatcher, AgentHandler, route_group_a
+from router import AgentDispatcher, AgentHandler, route_group_a
 from models import GroupAExecutionResult, GroupAInput, PipelineConfig
 from telemetry import CallRecorder
 
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_question(question: str | GroupAInput | dict, *, database_agent: AgentHandler, full_report_agent: AgentHandler,
-                 config_path: Path = ROOT / "group_a_config.json",
+                 config_path: Path = ROOT / "router_config.json",
                  catalog_path: Path = ROOT / "database/2025q4_accounting_items.md",
                  recorder: CallRecorder | None = None) -> GroupAExecutionResult:
     """question 可為前端三欄位 dict；agent 接收 AgentRequest 並回傳 AgentResponse/dict。"""
